@@ -36,6 +36,7 @@ import telegram_ai_control
 import account_reader
 import backtest
 import funding_backtest
+import optimize_breakout
 import live_trader
 
 load_dotenv()
@@ -58,6 +59,7 @@ def setup_commands():
         {"command": "top", "description": "🔍 Свежий скан топ-монет"},
         {"command": "backtest", "description": "🧪 Моделирование стратегии"},
         {"command": "funding", "description": "💰 Моделирование арбитража funding"},
+        {"command": "optimize", "description": "🔬 Поиск улучшений реальной стратегии"},
         {"command": "daily", "description": "📈 Отчёт за сегодня"},
         {"command": "weekly", "description": "📊 Отчёт за неделю"},
         {"command": "monthly", "description": "📅 Отчёт за месяц"},
@@ -211,7 +213,8 @@ def format_help():
         "/balance — баланс и позиции на Bybit\n"
         "/top — свежий скан топ-монет\n"
         "/backtest — моделирование стратегии на истории\n"
-        "/funding — моделирование арбитража funding\n\n"
+        "/funding — моделирование арбитража funding\n"
+        "/optimize — поиск улучшений реальной стратегии\n\n"
         "<b>Аналитика:</b>\n"
         "/daily — отчёт за сегодня\n"
         "/weekly — отчёт за неделю\n"
@@ -239,6 +242,9 @@ JOBS = {
     "funding":  ("💰 Запускаю моделирование арбитража funding на истории Bybit за 3 года "
                  "(реальные сделки не совершаются). Займёт 1–3 минуты...",
                  funding_backtest.run, funding_backtest.format_report, funding_backtest.needs_auto_run),
+    "optimize": ("🔬 Ищу улучшения реальной стратегии: 23 монеты × 3 фильтра тренда × 2 лимита, "
+                 "история 4 года (реальные сделки не совершаются). Займёт 5–15 минут...",
+                 optimize_breakout.run, optimize_breakout.format_report, optimize_breakout.needs_auto_run),
 }
 
 
@@ -318,6 +324,8 @@ def handle_update(update: dict):
         send_message(live_trader.status_text(), chat_id)
     elif text == "/funding":
         run_job_async("funding", chat_id)
+    elif text == "/optimize":
+        run_job_async("optimize", chat_id)
     elif text == "/top":
         send_message("🔍 Сканирую рынок, секунду...", chat_id)
         send_message(format_top(), chat_id)
