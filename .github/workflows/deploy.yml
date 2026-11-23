@@ -29,6 +29,9 @@ jobs:
             fi
             echo "♻️  Restarting services..."
             systemctl restart memecoin-bot telegram-bot
+            echo "🔁 Funding-arb (сканер + бумажная торговля, без реальных ордеров)..."
+            bash deploy/install_funding_arb.sh || echo "⚠️ funding-arb не установился — торговый бот это не затрагивает"
+            journalctl -u funding-arb --no-pager -n 20 || true
             echo "✅ Status:"
             systemctl status memecoin-bot --no-pager -l | head -10
             echo "🔧 Tasks/restarts:"
