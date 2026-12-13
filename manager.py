@@ -893,6 +893,13 @@ def main():
     except Exception as e:
         log.error(f"live_trader не запустился: {e}")
 
+    # Бумажная торговля 4h-пробоя на топ-30 монетах (только публичные данные, ордеров нет)
+    try:
+        import paper30
+        paper30.start()
+    except Exception as e:
+        log.error(f"paper30 не запустился: {e}")
+
     # Выгрузка позиций и сделок в Supabase для дашборда trade.syoma-dashboard.ru
     try:
         import supabase_sync

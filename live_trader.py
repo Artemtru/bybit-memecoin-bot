@@ -42,7 +42,7 @@ POLL_S      = 30
 
 DEFAULT_CFG = {"enabled": False, "symbols": ["BTCUSDT", "ETHUSDT"], "capital_usdt": 300,
                "risk_pct": 1.0, "risk_pct_by_symbol": {}, "max_drawdown_pct": 15, "max_risk_mult": 2.0,
-               "leverage": 2, "resume_after_kill": False}
+               "leverage": 2, "resume_after_kill": False, "max_open_risk_pct": 4.0}
 
 _lock = threading.Lock()
 
@@ -312,6 +312,14 @@ def process(session, cfg, st, symbol, now_ms):
     same = sum(1 for x in st["symbols"].values() if x.get("pos") and x["pos"]["d"] == d)
     if bb.MAX_SAME_DIR and same >= bb.MAX_SAME_DIR:
         return
+    # общий лимит: сумма риска открытых позиций + новая ≤ max_open_risk_pct% капитала.
+    # Монеты коррелированы — 5 пробоев разом это одна ставка ×5.
+    open_risk = sum(x["pos"]["risk_usdt"] for x in st["symbols"].values() if x.get("pos"))
+    cap_usdt = cfg["capital_usdt"] * cfg.get("max_open_risk_pct", 4.0) / 100
+    if open_risk + risk_usdt(cfg, symbol) > cap_usdt + 1e-9:
+        msg = (f"Сигнал {'ЛОНГ' if d == 1 else 'ШОРТ'} {symbol} пропущен: открытый риск {open_risk:.2f}$ "
+               f"+ {risk_usdt(cfg, symbol):.2f}$ больше лимита {cap_usdt:.2f}$ ({cfg.get('max_open_risk_pct', 4.0):g}%)")
+        log(msg); tg(msg); return
     open_position(session, cfg, st, symbol, d, at[i], ts[i], ts[i] + STEP)
 
 
@@ -369,7 +377,8 @@ def status_text():
              f"Статус: {'включена' if cfg.get('enabled') else 'новые входы выключены'}"
              + (" | ⛔ аварийный стоп" if st.get("killed") else ""),
              f"Капитал {cfg['capital_usdt']}$, лимит убытка −{cfg['capital_usdt'] * cfg['max_drawdown_pct'] / 100:.0f}$, "
-             f"не больше {bb.MAX_SAME_DIR} позиций в одну сторону",
+             f"не больше {bb.MAX_SAME_DIR} позиций в одну сторону, "
+             f"открытый риск ≤ {cfg.get('max_open_risk_pct', 4.0):g}%",
              "Риск на сделку: " + ", ".join(f"{x.replace('USDT', '')} {risk_usdt(cfg, x):.2f}$" for x in cfg["symbols"]), ""]
     for sym in cfg["symbols"]:
         p = st.get("symbols", {}).get(sym, {}).get("pos")

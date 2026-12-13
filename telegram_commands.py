@@ -17,6 +17,8 @@
   /backtest — моделирование стратегии на истории (без реальных сделок)
   /funding  — моделирование арбитража funding (спот-лонг + фьючерс-шорт)
   /live     — реальная торговля BTC/ETH: позиции, сделки, итог
+  /arb      — межбиржевой фандинг-арбитраж: лучшие связки сейчас
+  /arbpaper — бумажная торговля фандинг-арбитража: итог и вердикт
   /help    — список команд
 
 Утренняя сводка: каждый день в MORNING_REPORT_TIME (МСК, по умолчанию 09:00)
@@ -37,6 +39,7 @@ import account_reader
 import backtest
 import funding_backtest
 import optimize_breakout
+import paper30
 import live_trader
 
 load_dotenv()
@@ -59,7 +62,11 @@ def setup_commands():
         {"command": "top", "description": "🔍 Свежий скан топ-монет"},
         {"command": "backtest", "description": "🧪 Моделирование стратегии"},
         {"command": "funding", "description": "💰 Моделирование арбитража funding"},
+        {"command": "arb", "description": "🔁 Межбиржевой арбитраж: связки сейчас"},
+        {"command": "arbpaper", "description": "📝 Бумажная торговля арбитража"},
         {"command": "optimize", "description": "🔬 Поиск улучшений реальной стратегии"},
+        {"command": "paper30", "description": "📄 Бумага 4h-пробоя на 30 монетах"},
+        {"command": "bt30", "description": "🧪 Бэктест 4h-пробоя на 30 монетах за 3 года"},
         {"command": "daily", "description": "📈 Отчёт за сегодня"},
         {"command": "weekly", "description": "📊 Отчёт за неделю"},
         {"command": "monthly", "description": "📅 Отчёт за месяц"},
@@ -214,7 +221,11 @@ def format_help():
         "/top — свежий скан топ-монет\n"
         "/backtest — моделирование стратегии на истории\n"
         "/funding — моделирование арбитража funding\n"
-        "/optimize — поиск улучшений реальной стратегии\n\n"
+        "/arb — межбиржевой фандинг-арбитраж: связки сейчас\n"
+        "/arbpaper — бумажная торговля арбитража и вердикт\n"
+        "/optimize — поиск улучшений реальной стратегии\n"
+        "/paper30 — бумага 4h-пробоя на 30 монетах\n"
+        "/bt30 — бэктест 4h-пробоя на 30 монетах за 3 года\n\n"
         "<b>Аналитика:</b>\n"
         "/daily — отчёт за сегодня\n"
         "/weekly — отчёт за неделю\n"
@@ -245,6 +256,9 @@ JOBS = {
     "optimize": ("🔬 Ищу улучшения реальной стратегии: 23 монеты × 3 фильтра тренда × 2 лимита, "
                  "история 4 года (реальные сделки не совершаются). Займёт 5–15 минут...",
                  optimize_breakout.run, optimize_breakout.format_report, optimize_breakout.needs_auto_run),
+    "bt30":     ("🧪 Бэктест 4h-пробоя на топ-30 монетах за 3 года с лимитами портфеля "
+                 "(реальные сделки не совершаются). Займёт 5–15 минут...",
+                 paper30.run, paper30.format_report, paper30.needs_auto_run),
 }
 
 
@@ -298,6 +312,23 @@ def maybe_send_morning_report():
         print(f"⚠️ Ошибка утренней сводки: {e}")
 
 
+ARB_STATE_FILE = os.getenv("ARB_STATE", "logs/arb_state.json")
+
+
+def format_arb(kind: str) -> str:
+    """Читает состояние, которое пишет сервис funding-arb (python -m funding_arb)."""
+    try:
+        with open(ARB_STATE_FILE, encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return "🔁 Сервис фандинг-арбитража ещё не запущен или не сделал первый скан."
+    if kind == "paper":
+        body = st.get("paper_text") or "Бумажная торговля выключена (ARB_PAPER=0)."
+    else:
+        body = st.get("top_text", "") + "\n\n" + st.get("venues_text", "")
+    return f"{body}\n\n<i>обновлено {st.get('updated', '?')}</i>"[:4000]
+
+
 def handle_update(update: dict):
     message = update.get("message", {})
     text = message.get("text", "").strip()
@@ -324,8 +355,16 @@ def handle_update(update: dict):
         send_message(live_trader.status_text(), chat_id)
     elif text == "/funding":
         run_job_async("funding", chat_id)
+    elif text == "/arb":
+        send_message(format_arb("top"), chat_id)
+    elif text == "/arbpaper":
+        send_message(format_arb("paper"), chat_id)
     elif text == "/optimize":
         run_job_async("optimize", chat_id)
+    elif text == "/paper30":
+        send_message(paper30.status_text(), chat_id)
+    elif text == "/bt30":
+        run_job_async("bt30", chat_id)
     elif text == "/top":
         send_message("🔍 Сканирую рынок, секунду...", chat_id)
         send_message(format_top(), chat_id)
