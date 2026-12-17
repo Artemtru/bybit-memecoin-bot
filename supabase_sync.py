@@ -6,7 +6,7 @@
 ║  Раз в 5 минут отправляет в Supabase:                ║
 ║  • открытые позиции (реал + бумага)                  ║
 ║  • закрытые сделки (реал + бумага)                   ║
-║  • снимок капитала реального счёта (раз в час)       ║
+║  • капитал счёта Bybit (read-only ключ) раз в час    ║
 ║  • пульс сервисов                                    ║
 ║  Только чтение локальных файлов бота, ордеров НЕТ.   ║
 ║  Если база недоступна — бот торгует как обычно.      ║
@@ -127,6 +127,33 @@ def _last_price(symbol):
     return float(r["result"]["list"][0]["lastPrice"])
 
 
+_acct_err_logged = False
+
+
+def _account_equity():
+    """Настоящий капитал торгового счёта (UNIFIED) через read-only ключ BYBIT_RO_*.
+    Только чтение. Нет ключа / ошибка Bybit → None, и дашборд берёт расчётную цифру."""
+    global _acct_err_logged
+    if not os.getenv("BYBIT_RO_API_KEY") or not os.getenv("BYBIT_RO_API_SECRET"):
+        return None
+    try:
+        import account_reader
+        account_reader._require_readonly_key()          # ключ с правами на торговлю не используем
+        b = account_reader.get_balance()
+        if b.get("total_equity") is None:
+            return None
+        _acct_err_logged = False
+        return {"equity": b["total_equity"], "usdt": b.get("usdt") or 0.0,
+                "available": b.get("available"), "upl": b.get("upl") or 0.0,
+                "coins": {c["coin"]: round(c["usd"], 2) for c in b.get("coins", [])
+                          if c.get("usd") and c["usd"] >= 1}}
+    except Exception as e:
+        if not _acct_err_logged:
+            _log(f"Баланс Bybit недоступен, беру расчётный капитал: {e}")
+            _acct_err_logged = True
+        return None
+
+
 def sync_once(c):
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
@@ -146,17 +173,26 @@ def sync_once(c):
             pass
     realized = live_state.get("realized_usdt", 0.0)
     capital = live_cfg.get("capital_usdt", 0)
+    model_equity = capital + realized + unreal          # «как будто» счёт = capital_usdt + сделки пробоя
+    acct = _account_equity()                            # настоящий баланс UTA (read-only ключ) или None
+    if acct is not None:
+        total, unreal_snap = acct["equity"], acct["upl"]
+    else:
+        total, unreal_snap = model_equity, unreal
     c.upsert("equity_snapshots", [{
         "ts": now.replace(minute=0, second=0, microsecond=0).isoformat(),
-        "realized_usdt": round(realized, 4), "unrealized_usdt": round(unreal, 4),
-        "total_equity": round(capital + realized + unreal, 4)}], "ts")
+        "realized_usdt": round(realized, 4), "unrealized_usdt": round(unreal_snap, 4),
+        "total_equity": round(total, 4)}], "ts")
 
     beats = [{"service": "live_trader", "last_seen": now_iso, "info": {
         "enabled": bool(live_cfg.get("enabled")), "killed": bool(live_state.get("killed")),
         "symbols": live_cfg.get("symbols", []), "capital_usdt": capital,
         "risk_pct": live_cfg.get("risk_pct"), "risk_pct_by_symbol": live_cfg.get("risk_pct_by_symbol", {}),
         "max_drawdown_pct": live_cfg.get("max_drawdown_pct"), "open_positions": len(live_pos),
-        "realized_usdt": realized, "started": _iso(live_state.get("started"))}}]
+        "realized_usdt": realized, "started": _iso(live_state.get("started")),
+        "model_equity": round(model_equity, 2),
+        "equity_source": "bybit" if acct is not None else "model",
+        "account": acct}}]
 
     paper_state = _read_json(os.path.join(PAPER_DIR, "paper_state.json"), None)
     if paper_state is not None:
