@@ -66,10 +66,13 @@ input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8p
 <section id="loginView" class="login hidden">
   <div class="card">
     <h2>Вход</h2>
-    <p class="muted" style="margin-top:0">Ссылка для входа придёт на почту.</p>
-    <input id="email" type="email" placeholder="email" autocomplete="email">
-    <div style="height:10px"></div>
-    <button id="sendLink">Получить ссылку</button>
+    <form id="loginForm">
+      <input id="email" type="email" placeholder="email" autocomplete="username" required>
+      <div style="height:10px"></div>
+      <input id="password" type="password" placeholder="пароль" autocomplete="current-password" required>
+      <div style="height:10px"></div>
+      <button id="loginBtn" type="submit">Войти</button>
+    </form>
     <p id="loginMsg" class="muted"></p>
   </div>
 </section>
@@ -263,11 +266,18 @@ $("srcSeg").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   src = b.dataset.s; [...$("srcSeg").children].forEach(x => x.classList.toggle("on", x === b)); renderTrades();
 });
-$("sendLink").onclick = async () => {
-  const email = $("email").value.trim(); if (!email) return;
-  $("loginMsg").textContent = "Отправляю…";
-  const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
-  $("loginMsg").textContent = error ? "Ошибка: " + error.message : "Готово. Открой ссылку из письма на этом устройстве.";
+$("loginForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const email = $("email").value.trim(), password = $("password").value;
+  if (!email || !password) return;
+  $("loginBtn").disabled = true;
+  $("loginMsg").textContent = "Вхожу…";
+  const { error } = await sb.auth.signInWithPassword({ email, password });
+  $("loginBtn").disabled = false;
+  $("loginMsg").textContent = !error ? ""
+    : /invalid login credentials/i.test(error.message) ? "Неверный email или пароль."
+    : "Ошибка: " + error.message;
+  if (!error) $("password").value = "";
 };
 $("logout").onclick = async () => { await sb.auth.signOut(); location.reload(); };
 
