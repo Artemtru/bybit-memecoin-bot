@@ -53,8 +53,15 @@ PAPER_NOTIONAL     = _f("ARB_PAPER_NOTIONAL", 500)     # $ на одну ног�
 PAPER_MAX_POS      = _i("ARB_PAPER_MAX_POS", 5)
 ENTER_NET_APR      = _f("ARB_ENTER_NET_APR", 0.30)     # чистая доходность на горизонте HOLD_HOURS
 ENTER_HIST_APR     = _f("ARB_ENTER_HIST_APR", 0.20)    # средний спред за HISTORY_DAYS
-ENTER_PERSIST      = _f("ARB_ENTER_PERSIST", 0.75)     # доля последних сканов, где связка была в плюсе
-EXIT_APR           = _f("ARB_EXIT_APR", 0.05)          # спред ниже → закрываем (2 скана подряд)
+ENTER_PERSIST      = _f("ARB_ENTER_PERSIST", 0.9)      # доля сканов за последний час, где связка была в плюсе
+ENTER_MAX_BE_H     = _f("ARB_ENTER_MAX_BE_H", 24)      # окупаемость входа не дольше суток
+ENTER_MAX_MOVE_24H = _f("ARB_ENTER_MAX_MOVE_24H", 0.15) # монета не ходила >15% за сутки (риск ликвидации ноги)
+REENTRY_COOLDOWN_H = _f("ARB_REENTRY_COOLDOWN_H", 12)  # после выхода та же монета не раньше чем через 12ч
+EXIT_APR           = _f("ARB_EXIT_APR", 0.05)          # спред ниже порога…
+EXIT_CONFIRM_H     = _f("ARB_EXIT_CONFIRM_H", 2)       # …непрерывно 2ч → выходим (но не раньше мин. удержания)
+NEG_EXIT_H         = _f("ARB_NEG_EXIT_H", 1)           # спред отрицательный (платим) 1ч → выходим сразу
+MIN_HOLD_FACTOR    = _f("ARB_MIN_HOLD_FACTOR", 1.5)    # держим минимум окупаемость×1.5
+MODEL_VERSION      = 2                                 # смена правил → новый отсчёт 14 дней
 MAX_HOLD_DAYS      = _f("ARB_MAX_HOLD_DAYS", 14)
 EVAL_DAYS          = _f("ARB_EVAL_DAYS", 14)           # через сколько дней выносить вердикт
 

@@ -106,14 +106,15 @@ def cycle(venues, store: Store, paper: PaperTrader | None, notify: bool = True) 
         events = paper.step(now, quotes, opps)
         for e in events:
             log.info("paper: %s", e)
-            if notify:
+            if notify and e.startswith("⚠️"):        # входы/выходы — в лог и в /arbpaper, не в чат
                 send_message(e)
         st = paper.stats(now, quotes)
         verdict = paper.verdict(st) if st["days"] >= config.EVAL_DAYS else None
         paper_txt = report.paper_text(st, store.open_positions(), verdict)
-        if verdict and notify and not store.get("verdict_sent"):
+        vkey = f"verdict_sent_v{config.MODEL_VERSION}"
+        if verdict and notify and not store.get(vkey):
             send_message(paper_txt)
-            store.set("verdict_sent", now)
+            store.set(vkey, now)
 
     report.write_state(opps, vstats, paper_txt)
     if notify:

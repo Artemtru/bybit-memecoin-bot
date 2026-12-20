@@ -120,10 +120,14 @@ def test_full_cycle_paper(tmp_path, monkeypatch):
     qty = p["qty"]
     assert p["funding"] == pytest.approx(3 * (0.001 + 0.0005) * qty * 2.0)
 
-    # спред схлопнулся → два скана ниже порога → закрытие в плюс
+    # спред схлопнулся на 1ч — это ещё не повод выходить (гистерезис 2ч)
     venues["bybit"].quotes = [q("bybit", "WIF", 0.0001, price=2.0)]
     venues["binance"].quotes = [q("binance", "WIF", 0.0001, price=2.0)]
-    for _ in range(2):
+    for _ in range(12):
+        clock[0] += 300
+        run.cycle(venues, store, paper)
+    assert len(store.open_positions()) == 1
+    for _ in range(14):                         # ещё >1ч ниже порога → выход
         clock[0] += 300
         run.cycle(venues, store, paper)
     closed = store.closed_positions()
@@ -131,7 +135,26 @@ def test_full_cycle_paper(tmp_path, monkeypatch):
     st = paper.stats(clock[0])
     assert st["closed"] == 1 and st["funding"] > 0
     assert os.path.exists(config.STATE_FILE)
-    assert any("открыта" in s for s in sent) and any("закрыта" in s for s in sent)
+    # входы/выходы не спамят чат — только в /arbpaper и лог
+    assert not any("открыта" in s for s in sent if not s.startswith("<b>"))
+    # после выхода повторный вход по той же монете — не раньше кулдауна
+    venues["bybit"].quotes = [q("bybit", "WIF", 0.001, price=2.0)]
+    venues["binance"].quotes = [q("binance", "WIF", -0.0005, price=2.0)]
+    for _ in range(13):
+        clock[0] += 300
+        run.cycle(venues, store, paper)
+    assert len(store.open_positions()) == 0
+    clock[0] += int(config.REENTRY_COOLDOWN_H * 3600)
+    for _ in range(13):
+        clock[0] += 300
+        run.cycle(venues, store, paper)
+    assert len(store.open_positions()) == 1
+    # отрицательный спред (платим) → выход через 1ч, не дожидаясь мин. удержания
+    venues["bybit"].quotes = [q("bybit", "WIF", -0.001, price=2.0)]
+    for _ in range(13):
+        clock[0] += 300
+        run.cycle(venues, store, paper)
+    assert len(store.open_positions()) == 0 and "отрицательный" in store.closed_positions()[-1]["exit_reason"]
 
 
 def test_venue_snapshot_normalizes(monkeypatch):

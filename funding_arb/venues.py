@@ -43,6 +43,7 @@ class Quote:
     next_ts: int | None  # время ближайшего расчёта, мс
     price: float         # цена за 1 монету актива (уже делённая на mult)
     volume_usd: float    # оборот 24ч, $
+    change_24h: float | None = None  # изменение цены за 24ч, доля
 
     @property
     def rate_h(self) -> float:
@@ -170,6 +171,7 @@ class Venue:
                 venue=self.id, symbol=sym, asset=asset, mult=mult,
                 rate=float(fr["fundingRate"]), interval_h=iv, interval_known=known,
                 next_ts=nts, price=float(unit_price) / mult, volume_usd=float(vol or 0),
+                change_24h=(tk["percentage"] / 100) if tk.get("percentage") is not None else None,
             ))
         return out
 
