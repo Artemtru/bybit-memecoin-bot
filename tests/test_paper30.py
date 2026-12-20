@@ -120,3 +120,20 @@ def test_backtest_report(env, monkeypatch, tmp_path):
     txt = pb.format_report(rep)
     assert "Бэктест" in txt and rep["all_signals"]["n"] >= rep["portfolio"]["n"] > 0
     assert not pb.needs_auto_run()
+
+
+def test_universe_excludes_tradfi_and_new_listings(monkeypatch):
+    now = 1_800_000_000_000
+    old, new = str(now - 400 * 86_400_000), str(now - 30 * 86_400_000)
+    inst = [
+        dict(symbol="BTCUSDT", status="Trading", contractType="LinearPerpetual", launchTime=old),
+        dict(symbol="NVDAUSDT", status="Trading", contractType="LinearPerpetual", launchTime=old,
+             marketRegion="US", underlyingTicker="NVDA"),
+        dict(symbol="EWYUSDT", status="Trading", contractType="LinearPerpetual", launchTime=old,
+             marketRegion="KR", underlyingTicker="EWY"),
+        dict(symbol="FIGHTUSDT", status="Trading", contractType="LinearPerpetual", launchTime=new),
+        dict(symbol="USDCUSDT", status="Trading", contractType="LinearPerpetual", launchTime=old),
+        dict(symbol="XUSDT", status="PreLaunch", contractType="LinearPerpetual", launchTime=old),
+    ]
+    monkeypatch.setattr(pb.bb, "_get", lambda path, **k: inst)
+    assert pb.eligible_symbols(now) == {"BTCUSDT"}

@@ -41,12 +41,15 @@ def top_text(opps: list[Opp], n: int = 8, title: str = "🔁 Фандинг-ар
 
 
 def paper_text(st: dict, open_rows, verdict: tuple[bool, str] | None = None) -> str:
-    lines = ["<b>📝 Бумажная торговля фандинг-арбитража</b>",
+    lines = [f"<b>📝 Бумажная торговля фандинг-арбитража</b> (правила v{config.MODEL_VERSION})",
              f"Идёт {st['days']:.1f} дн. из {config.EVAL_DAYS:g}. Капитал в модели {st['capital']:.0f}$ "
              f"({config.PAPER_MAX_POS}×2 ноги по {config.PAPER_NOTIONAL:.0f}$, плечо {config.LEVERAGE:g}x)",
              f"Итог: <b>{st['total']:+.2f}$</b> (закрыто {st['realized']:+.2f}$, открыто {st['unrealized']:+.2f}$)",
              f"Годовых на капитал: <b>{st['apr_capital']:.0%}</b> · фандинг {st['funding']:+.2f}$",
-             f"Сделок закрыто {st['closed']} (в плюсе {st['wins']}), открыто {st['open']}"]
+             f"Сделок закрыто {st['closed']} (в плюсе {st['wins']}), открыто {st['open']}"
+             + (f" · ср. удержание {st['avg_hold_h']:.0f}ч" if st['closed'] else ""),
+             (f"Закрытые: фандинг − комиссии {st['fees']:.2f}$ ± цены {st['price_pnl']:+.2f}$" if st['closed'] else "")]
+    lines = [x for x in lines if x]
     if st["liq_risk"]:
         lines.append(f"⚠️ Риск ликвидации был у {st['liq_risk']} поз.")
     for p in open_rows:

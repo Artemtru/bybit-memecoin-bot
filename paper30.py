@@ -52,10 +52,12 @@ CORR            = E("PB_CORR", 0.8)
 CORR_MAX_N      = int(E("PB_CORR_MAX_N", 2))
 CORR_BARS       = int(E("PB_CORR_BARS", 180))  # 180 × 4ч = 30 дней
 REFRESH_DAYS    = E("PB_REFRESH_DAYS", 30)     # пересбор списка монет (только вперёд — без подглядывания)
+MIN_AGE_DAYS    = E("PB_MIN_AGE_DAYS", 365)    # монета на Bybit не моложе года: без хайповых листингов
+UNIVERSE_VER    = 2                            # смена → немедленный пересбор списка
 READY_MIN_N     = int(E("PB_READY_MIN_N", 8))  # сделок на бумаге, чтобы судить о монете
 READY_MIN_AVG   = E("PB_READY_MIN_AVG", 0.1)   # средний R на бумаге
 BT_DAYS         = int(E("PB_BT_DAYS", 1095))
-BT_VERSION      = "2026-12-13.1"               # смена версии → авто-прогон бэктеста после деплоя
+BT_VERSION      = "2026-12-20.1"               # смена версии → авто-прогон бэктеста после деплоя
 
 STABLES = {"USDC", "USDE", "FDUSD", "TUSD", "DAI", "USDD", "PYUSD", "BUSD", "USTC", "USD1", "RLUSD"}
 STATE_F   = "logs/paper30_state.json"
@@ -220,15 +222,33 @@ def step_position(pos, ts, O, H, L, at, i):
 
 # ═══════════════ список монет ═══════════════
 
-def pick_universe():
-    rows = bb._get("/v5/market/tickers", category="linear")
-    cands = []
-    for r in rows:
-        sym = r["symbol"]
-        if not sym.endswith("USDT") or sym[:-4] in STABLES or "-" in sym:
+def eligible_symbols(now_ms=None):
+    """
+    Крипто-перпетуалы USDT, торгуются, на бирже не меньше MIN_AGE_DAYS.
+    Отсекаем: TradFi-перпетуалы на акции/ETF (NVDA, EWY…) — у них биржевые часы и гэпы,
+    пробой на них не проверялся; свежие листинги — у них нет истории для EMA200 на 4ч
+    и цена ходит от новостей, а не от тренда; премаркет.
+    """
+    now_ms = now_ms or int(time.time() * 1000)
+    ok = set()
+    for r in bb._get("/v5/market/instruments-info", category="linear", limit=1000):
+        sym = r.get("symbol", "")
+        if (not sym.endswith("USDT") or sym[:-4] in STABLES
+                or r.get("status") != "Trading" or r.get("contractType") != "LinearPerpetual"
+                or r.get("isPreListing") or r.get("marketRegion") or r.get("underlyingTicker")):
             continue
-        cands.append((float(r.get("turnover24h") or 0), sym))
-    cands.sort(reverse=True)
+        launch = int(r.get("launchTime") or 0)
+        if launch and now_ms - launch < MIN_AGE_DAYS * 86_400_000:
+            continue
+        ok.add(sym)
+    return ok
+
+
+def pick_universe():
+    ok = eligible_symbols()
+    rows = bb._get("/v5/market/tickers", category="linear")
+    cands = sorted(((float(r.get("turnover24h") or 0), r["symbol"]) for r in rows if r["symbol"] in ok),
+                   reverse=True)
     uni = list(dict.fromkeys(live_symbols() + [s for _, s in cands]))
     return uni[:max(TOP_N, len(live_symbols()))]
 
@@ -253,11 +273,13 @@ def _funding_since(symbol, start_ms, end_ms, qty, d, price_at):
 
 def cycle(st, now_ms):
     """Один проход по всем монетам. Возвращает список закрытых сделок."""
-    if not st["universe"] or now_ms - st["universe_ts"] > REFRESH_DAYS * 86_400_000:
+    if (not st["universe"] or now_ms - st["universe_ts"] > REFRESH_DAYS * 86_400_000
+            or st.get("universe_ver") != UNIVERSE_VER):
         new = pick_universe()
         keep = [s for s, v in st["symbols"].items() if v.get("pos")]   # открытые доводим до выхода
         st["universe"] = list(dict.fromkeys(new + keep))
         st["universe_ts"] = now_ms
+        st["universe_ver"] = UNIVERSE_VER
         log(f"Список монет: {', '.join(short(s) for s in st['universe'])}")
 
     latest_closed = (now_ms - SETTLE) // STEP * STEP - STEP
@@ -415,6 +437,9 @@ def coin_readiness(trades, opt=None):
 
 def status_text():
     st, trades = load_state(), load_trades()
+    uni = set(st.get("universe", []))
+    dropped = [t for t in trades if uni and t["symbol"] not in uni]
+    trades = [t for t in trades if not uni or t["symbol"] in uni]
     days = (time.time() * 1000 - st.get("started", time.time() * 1000)) / 86_400_000
     acc = [t for t in trades if t["accepted"]]
     open_pos = [(s, v["pos"]) for s, v in st.get("symbols", {}).items() if v.get("pos")]
@@ -425,6 +450,10 @@ def status_text():
          _line("Портфель (с лимитами)", _s(acc)),
          f"Открыто: {sum(1 for _, p in open_pos if p['accepted'])} в портфеле, "
          f"{sum(1 for _, p in open_pos if not p['accepted'])} вне его"]
+    if dropped:
+        L.append(f"<i>Не учтены {len(dropped)} сд. ({_s(dropped)['R']:+.1f}R) по монетам, исключённым из списка "
+                 f"(акции/ETF, листинги моложе {MIN_AGE_DAYS:g} дн.): "
+                 + ", ".join(sorted({short(t['symbol']) for t in dropped})) + "</i>")
     live = set(live_symbols())
     ready = coin_readiness(trades, [_read_json(OPT_FILE, {}), _read_json(BT_FILE, {})])
     if ready:

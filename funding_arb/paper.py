@@ -60,15 +60,22 @@ class PaperTrader:
                               f"при плече {config.LEVERAGE:g}x её бы ликвидировало без докидывания маржи")
 
             spread_apr = (qs.rate_h - ql.rate_h) * HOURS_YEAR
-            below = p["below_exit"] + 1 if spread_apr < config.EXIT_APR else 0
+            # гистерезис по времени, а не по числу сканов: короткий провал спреда — не повод платить
+            # 4 комиссии за выход и вход обратно
+            below_since = (p["below_since"] or now) if spread_apr < config.EXIT_APR else None
+            neg_since = (p["neg_since"] or now) if spread_apr < 0 else None
 
             self.s.update_position(p["id"], funding=funding, last_short_rate=qs.rate,
                                    last_long_rate=ql.rate, last_ts=now, worst_leg_move=worst,
-                                   below_exit=below, last_short_px=qs.price, last_long_px=ql.price)
+                                   below_since=below_since, neg_since=neg_since,
+                                   last_short_px=qs.price, last_long_px=ql.price)
 
             held_days = (now - p["entry_ts"]) / 86400
-            if below >= 2:
-                reason = f"спред упал до {spread_apr:.0%} годовых"
+            min_hold_ok = now >= (p["min_hold_until"] or 0)
+            if neg_since and now - neg_since >= config.NEG_EXIT_H * 3600:
+                reason = f"спред отрицательный ({spread_apr:.0%} годовых) — мы платим"
+            elif below_since and now - below_since >= config.EXIT_CONFIRM_H * 3600 and min_hold_ok:
+                reason = f"спред {spread_apr:.0%} годовых ниже порога {config.EXIT_CONFIRM_H:g}ч"
             elif held_days >= config.MAX_HOLD_DAYS:
                 reason = f"держали {held_days:.0f} дн. (лимит)"
             else:
@@ -83,6 +90,9 @@ class PaperTrader:
                 break
             if o.asset in open_assets or not o.paper_eligible:
                 continue
+            last = self.s.last_exit(o.asset)
+            if last and now - last < config.REENTRY_COOLDOWN_H * 3600:
+                continue                              # не крутим одну монету туда-обратно на комиссиях
             events.append(self._open(o, now))
             open_assets.add(o.asset)
             slots -= 1
@@ -101,7 +111,8 @@ class PaperTrader:
             short_iv=o.short.interval_h, long_iv=o.long.interval_h, qty=qty,
             entry_ts=now, entry_short=entry_s, entry_long=entry_l, fees=fees, funding=0.0,
             last_short_rate=o.short.rate, last_long_rate=o.long.rate, last_ts=now,
-            last_short_px=o.short.price, last_long_px=o.long.price)
+            last_short_px=o.short.price, last_long_px=o.long.price,
+            min_hold_until=now + int(o.breakeven_h * config.MIN_HOLD_FACTOR * 3600))
         return (f"📝 Бумага: открыта <b>{o.asset}</b> — шорт {o.short.venue}, лонг {o.long.venue}, "
                 f"{n:.0f}$ на ногу. Ожидание {o.net_apr:.0%} годовых чистыми")
 
@@ -121,8 +132,9 @@ class PaperTrader:
 
     # ── статистика и вердикт ──
     def stats(self, now: int, quotes: list[Quote] | None = None) -> dict:
-        closed = self.s.closed_positions()
-        open_ = self.s.open_positions()
+        epoch = self.epoch(now)
+        closed = self.s.closed_positions(epoch)
+        open_ = [p for p in self.s.open_positions() if p["entry_ts"] >= epoch]
         by_sym = {(q.venue, q.symbol): q for q in (quotes or [])}
         realized = sum(p["pnl"] for p in closed)
         unreal = 0.0
@@ -135,7 +147,7 @@ class PaperTrader:
             exit_fees = _taker(p["short_venue"]) * q * px_s + _taker(p["long_venue"]) * q * px_l
             unreal += (q * (p["entry_short"] - px_s) + q * (px_l - p["entry_long"])
                        + p["funding"] - p["fees"] - exit_fees)
-        start = self.s.first_scan_ts() or now
+        start = epoch
         days = max((now - start) / 86400, 1e-9)
         capital = config.PAPER_MAX_POS * 2 * config.PAPER_NOTIONAL / config.LEVERAGE
         total = realized + unreal
@@ -145,9 +157,21 @@ class PaperTrader:
             "realized": realized, "unrealized": unreal, "total": total,
             "funding": sum(p["funding"] for p in closed) + sum(p["funding"] for p in open_),
             "capital": capital, "apr_capital": total / capital / days * 365,
+            "fees": sum(p["fees"] for p in closed),
+            "price_pnl": sum(p["pnl"] - p["funding"] + p["fees"] for p in closed),
+            "avg_hold_h": (sum(p["exit_ts"] - p["entry_ts"] for p in closed) / len(closed) / 3600) if closed else 0.0,
             "liq_risk": sum(1 for p in list(closed) + list(open_)
                             if p["worst_leg_move"] >= LIQ_WARN / config.LEVERAGE),
         }
+
+    def epoch(self, now: int) -> int:
+        """Начало оценки текущей версии правил: при смене MODEL_VERSION отсчёт 14 дней заново."""
+        key = f"epoch_v{config.MODEL_VERSION}"
+        e = self.s.get(key)
+        if e is None:
+            e = now
+            self.s.set(key, e)
+        return int(e)
 
     def verdict(self, st: dict) -> tuple[bool, str]:
         reasons = []

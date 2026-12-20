@@ -39,6 +39,12 @@ class Store:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        for col in ("min_hold_until INTEGER", "below_since INTEGER", "neg_since INTEGER"):
+            try:
+                self.db.execute(f"ALTER TABLE positions ADD COLUMN {col}")
+            except sqlite3.OperationalError:
+                pass                                   # колонка уже есть
+        self.db.commit()
 
     # ── сканы ──
     def save_scan(self, ts: int, n_quotes: int, venues: dict, opps: list) -> None:
@@ -72,8 +78,13 @@ class Store:
     def open_positions(self) -> list[sqlite3.Row]:
         return self.db.execute("SELECT * FROM positions WHERE status='open'").fetchall()
 
-    def closed_positions(self) -> list[sqlite3.Row]:
-        return self.db.execute("SELECT * FROM positions WHERE status='closed' ORDER BY exit_ts").fetchall()
+    def closed_positions(self, since: int = 0) -> list[sqlite3.Row]:
+        return self.db.execute("SELECT * FROM positions WHERE status='closed' AND entry_ts >= ? ORDER BY exit_ts",
+                               (since,)).fetchall()
+
+    def last_exit(self, asset: str) -> int:
+        r = self.db.execute("SELECT MAX(exit_ts) FROM positions WHERE asset=? AND status='closed'", (asset,)).fetchone()[0]
+        return int(r or 0)
 
     def insert_position(self, **kw) -> None:
         cols = ",".join(kw)
