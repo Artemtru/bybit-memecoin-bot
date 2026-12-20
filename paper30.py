@@ -202,7 +202,8 @@ def close_trade(pos, exit_px, reason, t_close, funding):
                 entry=pos["entry"], exit=exit_px, t_signal=pos["sig_ts"], t_open=pos["entry_ts"],
                 t_close=t_close, hours=(t_close - pos["entry_ts"]) / 3_600_000,
                 fees=fees, funding=funding, R=net / bb.RISK_USDT, R_gross=gross / bb.RISK_USDT,
-                accepted=pos["accepted"], block=pos.get("block"))
+                accepted=pos["accepted"], block=pos.get("block"),
+                p_ml=pos.get("p_ml"), ml_take=pos.get("ml_take"))
 
 
 def step_position(pos, ts, O, H, L, at, i):
@@ -345,10 +346,13 @@ def cycle(st, now_ms):
             rets_cache[sym] = returns_until(ts, C, now_ms) if ts else {}
         return rets_cache[sym]
 
+    shadow = _shadow_scores(signals, data) if signals else {}
     for s, d, sig_ts, atr_v in signals:
         block = portfolio_block(s, d, open_acc, rets_of)
+        p_ml, ml_take = shadow.get(s, (None, None))
         st["symbols"][s]["pos"] = dict(symbol=s, d=d, pending=True, sig_ts=sig_ts, entry_ts=sig_ts + STEP,
-                                       atr=atr_v, trailed=False, accepted=block is None, block=block)
+                                       atr=atr_v, trailed=False, accepted=block is None, block=block,
+                                       p_ml=p_ml, ml_take=ml_take)
         if block is None:
             open_acc.append(dict(symbol=s, d=d, risk_R=1.0))
         log(f"Сигнал {'ЛОНГ' if d == 1 else 'ШОРТ'} {s}: " + ("в портфель" if block is None else f"вне портфеля — {block}"))
@@ -358,6 +362,38 @@ def cycle(st, now_ms):
             for t in closed_trades:
                 f.write(json.dumps(t) + "\n")
     return closed_trades
+
+
+def _shadow_scores(signals, data):
+    """Теневая оценка сигналов ML-фильтром (/ml30). Ничего не блокирует, только записывает."""
+    try:
+        import ml30
+        if not os.path.exists(ml30.MODEL_F):
+            return {}
+        btc = ml30.Series(*data[ml30.BTC]) if ml30.BTC in data else None
+        recent = defaultdict(list)
+        for t in load_trades():
+            recent[t["symbol"]].append(t["R"])
+        out = {}
+        for s, d, sig_ts, _ in signals:
+            try:
+                rows = bb._get("/v5/market/funding/history", category="linear", symbol=s, limit=1)
+                fund = {sig_ts: float(rows[0]["fundingRate"])} if rows else {}
+            except Exception:  # noqa: BLE001
+                fund = {}
+            ser = ml30.Series(*data[s], fund)
+            crowd = sum(1 for x in signals if x[1] == d) - 1
+            hist = recent[s][-5:]
+            f = ml30.features_at(ser, len(ser.ts) - 1, d, None if s == ml30.BTC else btc,
+                                 crowd, sum(hist) / len(hist) if hist else 0.0)
+            p = ml30.shadow_score(f) if f else None
+            thr = ml30.shadow_threshold()
+            if p is not None and thr is not None:
+                out[s] = (p, p >= thr)
+        return out
+    except Exception as e:  # noqa: BLE001
+        log(f"тень ML: {e}")
+        return {}
 
 
 def loop():
@@ -464,6 +500,16 @@ def status_text():
         cand = [short(s) for s, (_, m) in ready.items() if m == "✅" and s not in live]
         if cand:
             L.append("➡️ Кандидаты в реальную торговлю: " + ", ".join(cand))
+    scored = [t for t in trades if t.get("p_ml") is not None]
+    if scored:
+        take = [t for t in scored if t.get("ml_take")]
+        skip = [t for t in scored if not t.get("ml_take")]
+        L += ["", f"<b>🤖 Тень ML-фильтра</b> ({len(scored)} оценённых сигналов, ничего не блокирует):",
+              _line("взял бы", _s(take)), _line("отсеял бы", _s(skip))]
+        if len(scored) >= 50:
+            better = _s(take)["avg"] > _s(scored)["avg"]
+            L.append("➡️ Фильтр в тени " + ("помогает — можно обсуждать подключение к реалу"
+                                             if better else "не помогает — в реал не подключаем"))
     if len(trades) < 50:
         L.append(f"\nДо 50 сделок осталось {50 - len(trades)} — до этого выводы предварительные.")
     return "\n".join(L)

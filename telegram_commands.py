@@ -40,6 +40,7 @@ import backtest
 import funding_backtest
 import optimize_breakout
 import paper30
+import ml30
 import live_trader
 
 load_dotenv()
@@ -67,6 +68,7 @@ def setup_commands():
         {"command": "optimize", "description": "🔬 Поиск улучшений реальной стратегии"},
         {"command": "paper30", "description": "📄 Бумага 4h-пробоя на 30 монетах"},
         {"command": "bt30", "description": "🧪 Бэктест 4h-пробоя на 30 монетах за 3 года"},
+        {"command": "ml30", "description": "🤖 Эксперимент ML-фильтра сигналов"},
         {"command": "daily", "description": "📈 Отчёт за сегодня"},
         {"command": "weekly", "description": "📊 Отчёт за неделю"},
         {"command": "monthly", "description": "📅 Отчёт за месяц"},
@@ -225,7 +227,8 @@ def format_help():
         "/arbpaper — бумажная торговля арбитража и вердикт\n"
         "/optimize — поиск улучшений реальной стратегии\n"
         "/paper30 — бумага 4h-пробоя на 30 монетах\n"
-        "/bt30 — бэктест 4h-пробоя на 30 монетах за 3 года\n\n"
+        "/bt30 — бэктест 4h-пробоя на 30 монетах за 3 года\n"
+        "/ml30 — эксперимент ML-фильтра сигналов\n\n"
         "<b>Аналитика:</b>\n"
         "/daily — отчёт за сегодня\n"
         "/weekly — отчёт за неделю\n"
@@ -259,6 +262,9 @@ JOBS = {
     "bt30":     ("🧪 Бэктест 4h-пробоя на топ-30 монетах за 3 года с лимитами портфеля "
                  "(реальные сделки не совершаются). Займёт 5–15 минут...",
                  paper30.run, paper30.format_report, paper30.needs_auto_run),
+    "ml30":     ("🤖 Эксперимент ML-фильтра: обучаю LightGBM на сделках 4h-пробоя за 3 года и проверяю "
+                 "на данных, которых модель не видела (реальные сделки не совершаются). Займёт 10–20 минут...",
+                 ml30.run, ml30.format_report, ml30.needs_auto_run),
 }
 
 
@@ -365,6 +371,8 @@ def handle_update(update: dict):
         send_message(paper30.status_text(), chat_id)
     elif text == "/bt30":
         run_job_async("bt30", chat_id)
+    elif text == "/ml30":
+        run_job_async("ml30", chat_id)
     elif text == "/top":
         send_message("🔍 Сканирую рынок, секунду...", chat_id)
         send_message(format_top(), chat_id)
