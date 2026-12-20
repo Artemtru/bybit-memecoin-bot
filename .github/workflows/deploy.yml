@@ -27,6 +27,8 @@ jobs:
               systemctl daemon-reload
               systemctl enable memecoin-bot telegram-bot 2>/dev/null || true
             fi
+            echo "📦 Python-пакеты..."
+            bash deploy/ensure_packages.sh || true
             echo "♻️  Restarting services..."
             systemctl restart memecoin-bot telegram-bot
             echo "🔁 Funding-arb (сканер + бумажная торговля, без реальных ордеров)..."
