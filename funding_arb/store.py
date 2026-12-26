@@ -39,7 +39,7 @@ class Store:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
-        for col in ("min_hold_until INTEGER", "below_since INTEGER", "neg_since INTEGER"):
+        for col in ("min_hold_until INTEGER", "below_since INTEGER", "neg_since INTEGER", "anomaly TEXT"):
             try:
                 self.db.execute(f"ALTER TABLE positions ADD COLUMN {col}")
             except sqlite3.OperationalError:
