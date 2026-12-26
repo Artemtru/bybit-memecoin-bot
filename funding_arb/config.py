@@ -61,6 +61,9 @@ EXIT_APR           = _f("ARB_EXIT_APR", 0.05)          # спред ниже п�
 EXIT_CONFIRM_H     = _f("ARB_EXIT_CONFIRM_H", 2)       # …непрерывно 2ч → выходим (но не раньше мин. удержания)
 NEG_EXIT_H         = _f("ARB_NEG_EXIT_H", 1)           # спред отрицательный (платим) 1ч → выходим сразу
 MIN_HOLD_FACTOR    = _f("ARB_MIN_HOLD_FACTOR", 1.5)    # держим минимум окупаемость×1.5
+ENTER_MAX_RATE     = _f("ARB_ENTER_MAX_RATE", 0.005)   # ставка ≥0.5% за расчёт на любой ноге = сквиз/делистинг → не входим
+ANOMALY_BASIS      = _f("ARB_ANOMALY_BASIS", 0.03)     # цены ног разошлись >3% от входа → позиция аномальная
+ANOMALY_RATE       = _f("ARB_ANOMALY_RATE", 0.01)      # выплата >1% за один расчёт → позиция аномальная
 MODEL_VERSION      = 2                                 # смена правил → новый отсчёт 14 дней
 MAX_HOLD_DAYS      = _f("ARB_MAX_HOLD_DAYS", 14)
 EVAL_DAYS          = _f("ARB_EVAL_DAYS", 14)           # через сколько дней выносить вердикт

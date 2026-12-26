@@ -59,6 +59,20 @@ class PaperTrader:
                 events.append(f"⚠️ Бумага {p['asset']}: ход цены {worst:.1%} против ноги — "
                               f"при плече {config.LEVERAGE:g}x её бы ликвидировало без докидывания маржи")
 
+            # аномалии: в реале по таким ценам/выплатам позицию не закрыть — считаем отдельно
+            anomaly = p["anomaly"]
+            if not anomaly:
+                drift = (qs.price / ql.price - 1) - (p["entry_short"] / p["entry_long"] - 1)
+                big_rate = max((abs(p["last_short_rate"]) if n_s else 0.0), (abs(p["last_long_rate"]) if n_l else 0.0))
+                if abs(drift) > config.ANOMALY_BASIS:
+                    anomaly = f"цены ног разошлись на {drift:+.1%}"
+                elif big_rate > config.ANOMALY_RATE:
+                    anomaly = f"выплата {big_rate:.2%} за один расчёт"
+                if anomaly:
+                    events.append(f"⚠️ Бумага {p['asset']}: {anomaly} — похоже на сквиз, делистинг или сбой цены. "
+                                  "Позиция исключена из основной статистики и вердикта.")
+                    self.s.update_position(p["id"], anomaly=anomaly)
+
             spread_apr = (qs.rate_h - ql.rate_h) * HOURS_YEAR
             # гистерезис по времени, а не по числу сканов: короткий провал спреда — не повод платить
             # 4 комиссии за выход и вход обратно
@@ -131,37 +145,46 @@ class PaperTrader:
                 f"комиссии −{fees:.2f}$, цены {price_pnl:+.2f}$)")
 
     # ── статистика и вердикт ──
+    def _value(self, p, by_sym) -> float:
+        """Итог позиции: закрытой — фактический, открытой — если закрыть сейчас по рынку."""
+        if p["status"] == "closed":
+            return p["pnl"]
+        qs = by_sym.get((p["short_venue"], p["short_symbol"]))
+        ql = by_sym.get((p["long_venue"], p["long_symbol"]))
+        px_s = qs.price if qs else p["last_short_px"]
+        px_l = ql.price if ql else p["last_long_px"]
+        q = p["qty"]
+        exit_fees = _taker(p["short_venue"]) * q * px_s + _taker(p["long_venue"]) * q * px_l
+        return q * (p["entry_short"] - px_s) + q * (px_l - p["entry_long"]) + p["funding"] - p["fees"] - exit_fees
+
     def stats(self, now: int, quotes: list[Quote] | None = None) -> dict:
         epoch = self.epoch(now)
-        closed = self.s.closed_positions(epoch)
-        open_ = [p for p in self.s.open_positions() if p["entry_ts"] >= epoch]
         by_sym = {(q.venue, q.symbol): q for q in (quotes or [])}
+        all_closed = self.s.closed_positions(epoch)
+        all_open = [p for p in self.s.open_positions() if p["entry_ts"] >= epoch]
+        anomalous = [p for p in list(all_closed) + all_open if p["anomaly"]]
+        closed = [p for p in all_closed if not p["anomaly"]]
+        open_ = [p for p in all_open if not p["anomaly"]]
         realized = sum(p["pnl"] for p in closed)
-        unreal = 0.0
-        for p in open_:
-            qs = by_sym.get((p["short_venue"], p["short_symbol"]))
-            ql = by_sym.get((p["long_venue"], p["long_symbol"]))
-            px_s = qs.price if qs else p["last_short_px"]
-            px_l = ql.price if ql else p["last_long_px"]
-            q = p["qty"]
-            exit_fees = _taker(p["short_venue"]) * q * px_s + _taker(p["long_venue"]) * q * px_l
-            unreal += (q * (p["entry_short"] - px_s) + q * (px_l - p["entry_long"])
-                       + p["funding"] - p["fees"] - exit_fees)
-        start = epoch
-        days = max((now - start) / 86400, 1e-9)
+        values = [self._value(p, by_sym) for p in closed + open_]
+        unreal = sum(self._value(p, by_sym) for p in open_)
+        days = max((now - epoch) / 86400, 1e-9)
         capital = config.PAPER_MAX_POS * 2 * config.PAPER_NOTIONAL / config.LEVERAGE
         total = realized + unreal
+        best = max(values) if values else 0.0
+        ex_best = total - best if len(values) > 1 else total
         return {
             "days": days, "closed": len(closed), "open": len(open_),
             "wins": sum(1 for p in closed if p["pnl"] > 0),
             "realized": realized, "unrealized": unreal, "total": total,
-            "funding": sum(p["funding"] for p in closed) + sum(p["funding"] for p in open_),
+            "funding": sum(p["funding"] for p in closed + open_),
             "capital": capital, "apr_capital": total / capital / days * 365,
+            "best": best, "ex_best": ex_best, "apr_ex_best": ex_best / capital / days * 365,
             "fees": sum(p["fees"] for p in closed),
             "price_pnl": sum(p["pnl"] - p["funding"] + p["fees"] for p in closed),
             "avg_hold_h": (sum(p["exit_ts"] - p["entry_ts"] for p in closed) / len(closed) / 3600) if closed else 0.0,
-            "liq_risk": sum(1 for p in list(closed) + list(open_)
-                            if p["worst_leg_move"] >= LIQ_WARN / config.LEVERAGE),
+            "liq_risk": sum(1 for p in closed + open_ if p["worst_leg_move"] >= LIQ_WARN / config.LEVERAGE),
+            "anomalies": [(p["asset"], p["anomaly"], self._value(p, by_sym)) for p in anomalous],
         }
 
     def epoch(self, now: int) -> int:
@@ -177,6 +200,8 @@ class PaperTrader:
         reasons = []
         if st["apr_capital"] < 0.15:
             reasons.append(f"доходность {st['apr_capital']:.0%} годовых на капитал — ниже 15%")
+        elif st["apr_ex_best"] < 0.15:
+            reasons.append(f"без одной лучшей позиции доходность {st['apr_ex_best']:.0%} — результат держится на одной удаче")
         if st["closed"] + st["open"] < 3:
             reasons.append(f"слишком мало сделок ({st['closed'] + st['open']})")
         if st["liq_risk"] > 0:

@@ -86,6 +86,7 @@ class Opp:
                 and self.slip_short is not None and self.slip_long is not None
                 and self.net_apr >= config.ENTER_NET_APR
                 and self.breakeven_h <= config.ENTER_MAX_BE_H
+                and max(abs(self.short.rate), abs(self.long.rate)) < config.ENTER_MAX_RATE
                 and max(abs(self.short.change_24h or 0), abs(self.long.change_24h or 0)) <= config.ENTER_MAX_MOVE_24H
                 and (self.hist_apr or 0) >= config.ENTER_HIST_APR
                 and (self.persist or 0) >= config.ENTER_PERSIST)

@@ -46,15 +46,20 @@ def paper_text(st: dict, open_rows, verdict: tuple[bool, str] | None = None) -> 
              f"({config.PAPER_MAX_POS}×2 ноги по {config.PAPER_NOTIONAL:.0f}$, плечо {config.LEVERAGE:g}x)",
              f"Итог: <b>{st['total']:+.2f}$</b> (закрыто {st['realized']:+.2f}$, открыто {st['unrealized']:+.2f}$)",
              f"Годовых на капитал: <b>{st['apr_capital']:.0%}</b> · фандинг {st['funding']:+.2f}$",
+             (f"Без лучшей позиции ({st['best']:+.2f}$): {st['ex_best']:+.2f}$, {st['apr_ex_best']:.0%} годовых"
+              if st['closed'] + st['open'] > 1 else ""),
              f"Сделок закрыто {st['closed']} (в плюсе {st['wins']}), открыто {st['open']}"
              + (f" · ср. удержание {st['avg_hold_h']:.0f}ч" if st['closed'] else ""),
              (f"Закрытые: фандинг − комиссии {st['fees']:.2f}$ ± цены {st['price_pnl']:+.2f}$" if st['closed'] else "")]
     lines = [x for x in lines if x]
     if st["liq_risk"]:
         lines.append(f"⚠️ Риск ликвидации был у {st['liq_risk']} поз.")
+    if st.get("anomalies"):
+        lines.append("🚫 Исключены как аномальные (в реале так не закрыть): " + "; ".join(
+            f"{a} — {why}, {v:+.2f}$" for a, why, v in st["anomalies"]))
     for p in open_rows:
         days = (datetime.now(timezone.utc).timestamp() - p["entry_ts"]) / 86400
-        lines.append(f"• {p['asset']}: шорт {p['short_venue']} / лонг {p['long_venue']}, "
+        lines.append(f"• {p['asset']}{' 🚫' if p['anomaly'] else ''}: шорт {p['short_venue']} / лонг {p['long_venue']}, "
                      f"{days:.1f} дн., фандинг {p['funding']:+.2f}$")
     if verdict:
         ok, why = verdict

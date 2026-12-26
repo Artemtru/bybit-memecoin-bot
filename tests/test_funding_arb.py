@@ -202,3 +202,54 @@ def test_okx_volume_from_volccy(monkeypatch):
                           "info": {"volCcy24h": "10000"}}})
     (x,) = v.snapshot()
     assert x.volume_usd == pytest.approx(9e8)
+
+
+def _open_one(tmp_path, monkeypatch, short_rate=0.001, long_rate=-0.0005):
+    sent = []
+    monkeypatch.setattr(run, "send_message", lambda t: sent.append(t))
+    monkeypatch.setattr(config, "STATE_FILE", str(tmp_path / "state.json"))
+    venues = {"bybit": FakeVenue("bybit", [q("bybit", "WIF", short_rate, price=2.0)]),
+              "binance": FakeVenue("binance", [q("binance", "WIF", long_rate, price=2.0)])}
+    store = Store(str(tmp_path / "db.sqlite"))
+    paper = PaperTrader(store)
+    clock = [8 * 3600 + 600]
+    monkeypatch.setattr(Store, "now", staticmethod(lambda: clock[0]))
+    for _ in range(13):
+        run.cycle(venues, store, paper)
+        clock[0] += 300
+    return venues, store, paper, clock, sent
+
+
+def test_price_drift_marks_anomaly_and_excludes_from_stats(tmp_path, monkeypatch):
+    venues, store, paper, clock, sent = _open_one(tmp_path, monkeypatch)
+    assert len(store.open_positions()) == 1
+    venues["bybit"].quotes = [q("bybit", "WIF", 0.001, price=1.7)]      # цена шорт-ноги «уехала» на 15%
+    clock[0] += 300
+    run.cycle(venues, store, paper)
+    p = store.open_positions()[0]
+    assert p["anomaly"] and "разошлись" in p["anomaly"]
+    assert any("исключена из основной статистики" in s for s in sent)
+    st = paper.stats(clock[0])
+    assert st["open"] == 0 and st["total"] == 0 and len(st["anomalies"]) == 1
+
+
+def test_huge_settlement_marks_anomaly(tmp_path, monkeypatch):
+    venues, store, paper, clock, sent = _open_one(tmp_path, monkeypatch)
+    venues["bybit"].quotes = [q("bybit", "WIF", 0.02, price=2.0)]       # 2% за расчёт
+    clock[0] += 300
+    run.cycle(venues, store, paper)                                     # запомнили ставку
+    clock[0] = (clock[0] // 28800 + 1) * 28800 + 60                     # прошёл расчёт
+    run.cycle(venues, store, paper)
+    assert "выплата" in (store.open_positions()[0]["anomaly"] or "")
+
+
+def test_squeeze_rate_blocks_entry(tmp_path, monkeypatch):
+    _, store, _, _, _ = _open_one(tmp_path, monkeypatch, short_rate=0.008, long_rate=0.0)   # 0.8% за расчёт
+    assert store.open_positions() == []
+
+
+def test_verdict_rejects_single_lucky_position(tmp_path):
+    paper = PaperTrader(Store(str(tmp_path / "db.sqlite")))
+    st = dict(apr_capital=1.0, apr_ex_best=-0.05, closed=10, open=0, liq_risk=0, funding=10.0)
+    ok, why = paper.verdict(st)
+    assert not ok and "одной удаче" in why
